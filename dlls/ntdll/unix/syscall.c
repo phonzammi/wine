@@ -203,6 +203,7 @@ WRAP_FUNC( NtWaitForSingleObject, ARG2 )
 
 #endif  /* (__x86_64__ && __clang__) || (__aarch64__ && __APPLE__) */
 
+extern typeof(NtReadFile) __wine_rpc_NtReadFile;
 
 static void stub_syscall( const char *name )
 {
