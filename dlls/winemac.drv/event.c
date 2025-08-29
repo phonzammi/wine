@@ -36,7 +36,9 @@ static const char *dbgstr_event(int type)
 {
     static const char * const event_names[] = {
         "APP_QUIT_REQUESTED",
+        "CLIENT_SURFACE_PRESENTED", /* CW HACK 22435 */
         "DISPLAYS_CHANGED",
+        "EDIT_MENU_COMMAND", /* CrossOver Hack 10912: Mac Edit menu */
         "HOTKEY_PRESS",
         "KEY_PRESS",
         "KEY_RELEASE",
@@ -82,6 +84,8 @@ static macdrv_event_mask get_event_mask(DWORD mask)
 
     if (mask & QS_KEY)
     {
+        /* CrossOver Hack 10912: Mac Edit menu */
+        event_mask |= event_mask_for_type(EDIT_MENU_COMMAND);
         event_mask |= event_mask_for_type(KEY_PRESS);
         event_mask |= event_mask_for_type(KEY_RELEASE);
         event_mask |= event_mask_for_type(KEYBOARD_CHANGED);
@@ -102,6 +106,7 @@ static macdrv_event_mask get_event_mask(DWORD mask)
     if (mask & QS_POSTMESSAGE)
     {
         event_mask |= event_mask_for_type(APP_QUIT_REQUESTED);
+        event_mask |= event_mask_for_type(CLIENT_SURFACE_PRESENTED); /* CW HACK 22435 */
         event_mask |= event_mask_for_type(DISPLAYS_CHANGED);
         event_mask |= event_mask_for_type(LOST_PASTEBOARD_OWNERSHIP);
         event_mask |= event_mask_for_type(STATUS_ITEM_MOUSE_BUTTON);
@@ -309,8 +314,14 @@ void macdrv_handle_event(const macdrv_event *event)
     case APP_QUIT_REQUESTED:
         macdrv_app_quit_requested(event);
         break;
+    case CLIENT_SURFACE_PRESENTED:    /* CW HACK 22435 */
+        macdrv_client_surface_presented(event);
+        break;
     case DISPLAYS_CHANGED:
         macdrv_displays_changed(event);
+        break;
+    case EDIT_MENU_COMMAND:    /* CrossOver Hack 10912: Mac Edit menu */
+        macdrv_edit_menu_command(event);
         break;
     case HOTKEY_PRESS:
         macdrv_hotkey_press(event);

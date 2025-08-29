@@ -1152,6 +1152,12 @@ NTSTATUS sdl_bus_init(void *args)
 
     /* SDL_QUIT does not stop winedevice; keep the existing signal handlers. */
     pSDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+#ifdef __APPLE__
+    /* CW HACK 19629: Enable rumble over BT for PS4/PS5 controllers. */
+    pSDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS4_RUMBLE, "1");
+    pSDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5_RUMBLE, "1");
+#endif
+
     if (pSDL_Init(SDL_INIT_GAMECONTROLLER | SDL_INIT_HAPTIC) < 0)
     {
         ERR("could not init SDL: %s\n", pSDL_GetError());
