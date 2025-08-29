@@ -811,6 +811,18 @@ NTSTATUS WINAPI wow64_NtSetLdtEntries( UINT *args )
     ULONG entry2_low = get_ulong( &args );
     ULONG entry2_high = get_ulong( &args );
 
+    /* CW Hack 26470 & 26456: Rosetta hangs if you try to set a 16-bit LDT */
+    {
+        char buffer[64];
+        NTSTATUS status = NtQuerySystemInformation( SystemProcessorBrandString, buffer, sizeof(buffer), NULL );
+
+        if (!status && strstr( buffer, "VirtualApple" ))
+        {
+            ERR("HACK: not calling NtSetLdtEntries()\n");
+            return STATUS_NOT_IMPLEMENTED;
+        }
+    }
+
     return NtSetLdtEntries( sel1, entry1_low, entry1_high, sel2, entry2_low, entry2_high );
 }
 
