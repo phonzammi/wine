@@ -406,6 +406,8 @@ static NTSTATUS spawn_process( const RTL_USER_PROCESS_PARAMETERS *params, int so
     int stdin_fd = -1, stdout_fd = -1;
     pid_t pid;
     char **argv;
+    char *image_path_name_a;
+    int image_path_name_len;
 
     if (wine_server_handle_to_fd( params->hStdInput, FILE_READ_DATA, &stdin_fd, NULL ) &&
         isatty(0) && is_unix_console_handle( params->hStdInput ))
@@ -441,7 +443,17 @@ static NTSTATUS spawn_process( const RTL_USER_PROCESS_PARAMETERS *params, int so
             }
             argv = build_argv( &params->CommandLine, 2 );
 
-            exec_wineloader( argv, socketfd, pe_info );
+            /* CW HACK 22144: Pass the real image name to the loader. */
+            image_path_name_len = params->ImagePathName.Length / sizeof(WCHAR);
+            if ((image_path_name_a = malloc( image_path_name_len * 3 + 1 )))
+            {
+                image_path_name_len = ntdll_wcstoumbs( params->ImagePathName.Buffer, image_path_name_len, image_path_name_a, image_path_name_len * 3, FALSE );
+                image_path_name_a[image_path_name_len++] = 0;
+            }
+            else
+                image_path_name_a = argv[2];
+
+            exec_wineloader( argv, socketfd, pe_info, image_path_name_a );
             _exit(1);
         }
 

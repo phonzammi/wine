@@ -1011,8 +1011,13 @@ case $host_os in
         WINELOADER_LDFLAGS="$WINELOADER_LDFLAGS -mmacosx-version-min=10.7"
     fi
 
+    AC_LANG_PUSH([Objective C])
+        AC_CHECK_HEADERS(AVFoundation/AVFoundation.h)
+    AC_LANG_POP([Objective C])
+
     if test "x$with_coreaudio" != "xno";
     then
+        AC_SUBST(AVFOUNDATION_LIBS,"-framework AVFoundation")
         AC_SUBST(COREAUDIO_LIBS,"-framework CoreFoundation -framework CoreAudio -framework AudioUnit -framework AudioToolbox -framework CoreMIDI")
         enable_winecoreaudio_drv=${enable_winecoreaudio_drv:-yes}
     fi
