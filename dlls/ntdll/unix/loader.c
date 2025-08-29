@@ -435,14 +435,164 @@ char *get_alternate_wineloader( WORD machine )
     return ret;
 }
 
+/* CW HACK 22144 */
+#ifdef __APPLE__
+/* This is the same "exe path to display name" algorithm used in
+ * loader/main.c to determine the name used for the application menu (CW hack 13438).
+ *
+ * TODO: this could do something more complicated, like getting strings out of the
+ * version resource.
+ */
+static char *extract_exe_name(const char *exe_path)
+{
+    char *exe_name, *exe_path_copy, *p, *ret;
+    size_t exe_name_len;
 
-static void preloader_exec( char **argv )
+    exe_path_copy = strdup(exe_path);
+    exe_name = exe_path_copy;
+
+    if ((p = strrchr(exe_name, '\\'))) exe_name = p + 1;
+    if ((p = strrchr(exe_name, '/'))) exe_name = p + 1;
+    if (strspn(exe_name, "0123456789abcdefABCDEF") == 32 &&
+        exe_name[32] == '.')
+        exe_name += 33;
+    if ((p = strrchr(exe_name, '.')) && p != exe_name)
+        exe_name_len = p - exe_name;
+    else
+        exe_name_len = strlen(exe_name);
+
+    if (exe_name_len)
+        ret = strdup(exe_name);
+    else
+        ret = NULL;
+
+    free(exe_path_copy);
+    return ret;
+}
+
+/* Returns a path to $TMPDIR/winetemp-<wineloader_inode>-<wineloader_size_in_bytes>-<wineloader_mtime_sec>-<-wineloader_mtime_nsec>
+ * The intention is that all links to the same wineloader will go in the same directory, and a different directory
+ * will be used if wineloader is updated or modified.
+ */
+static char *create_tempdir(const char *wineloader_path)
+{
+    char *str = NULL, *ntdll = NULL, *p, *resolved, *tempdir = malloc(MAX_PATH);
+    struct stat st;
+    size_t n;
+
+    if (!tempdir)
+        return NULL;
+
+    if (!confstr(_CS_DARWIN_USER_TEMP_DIR, tempdir, MAX_PATH))
+        goto fail;
+
+    if (stat(wineloader_path, &st))
+        goto fail;
+
+    if (asprintf(&str, "/winetemp-%llu-%llu-%lu-%lu/", st.st_ino, st.st_size, st.st_mtimespec.tv_sec, st.st_mtimespec.tv_nsec) == -1)
+        goto fail;
+
+    n = strlcat(tempdir, str, MAX_PATH);
+    free(str);
+    str = NULL;
+
+    if (n >= MAX_PATH)
+        goto fail;
+
+    /* mkdir may fail if the directory already exists but that's ok */
+    mkdir(tempdir, 0700);
+
+    ntdll = malloc( strlen(wineloader_path) + sizeof("/ntdll.so") );
+    if (!ntdll)
+        goto fail;
+
+    strcpy( ntdll, wineloader_path );
+
+    if ((p = strrchr( ntdll, '/' ))) *p = 0;
+    strcat( ntdll, "/ntdll.so" );
+
+    if (asprintf( &str, "%s/ntdll.so", tempdir ) == -1)
+        goto fail;
+
+    resolved = realpath(str, NULL);
+
+    if (!resolved)
+    {
+        unlink(str);
+        symlink(ntdll, str);
+    }
+
+    free(resolved);
+    free(str);
+    free(ntdll);
+    return tempdir;
+
+fail:
+    free(str);
+    free(ntdll);
+    free(tempdir);
+    return NULL;
+}
+
+
+static char *create_preloader_link(const char *wineloader_path, const char *exe_name)
+{
+    struct stat st;
+    char *linkpath = create_tempdir(wineloader_path);
+
+    if (!linkpath)
+        return NULL;
+
+    if (strlcat(linkpath, exe_name, MAX_PATH) >= MAX_PATH)
+        goto fail;
+
+    /* If the link already exists, use it (if it's in this dir, it points to the right place). */
+    if (!stat(linkpath, &st))
+        return linkpath;
+
+    /* Try a hard link first, to avoid the little "alias" arrow that the Dock puts on the icon.
+     * But if that fails, fall back to a symlink.
+     */
+    if (!link(wineloader_path, linkpath) || !symlink(wineloader_path, linkpath))
+        return linkpath;
+
+fail:
+    free(linkpath);
+    return NULL;
+}
+
+static void replace_wineloader_path_with_link(char **wineloader_path, const char *image_path)
+{
+    char *app_name = extract_exe_name(image_path);
+    if (app_name)
+    {
+        char *preloader_path = create_preloader_link(*wineloader_path, app_name);
+        if (preloader_path)
+        {
+            free(*wineloader_path);
+            *wineloader_path = preloader_path;
+        }
+
+        /* Pass the app name to the preloader through an env var. */
+        setenv("WINEPRELOADERAPPNAME", app_name, 1);
+        free(app_name);
+    }
+}
+#endif
+
+
+static void preloader_exec( char **argv, const char *image_path )
 {
 #ifdef HAVE_WINE_PRELOADER
     asprintf( &argv[0], "%s-preloader", argv[1] );
 #ifdef __APPLE__
     {
         posix_spawnattr_t attr;
+
+        /* CW HACK 22144: Create and exec a more descriptively-named link to the preloader,
+         * which will show up as the icon name in the Dock. */
+        replace_wineloader_path_with_link( &(argv[0]), image_path );
+
         posix_spawnattr_init( &attr );
         posix_spawnattr_setflags( &attr, POSIX_SPAWN_SETEXEC | _POSIX_SPAWN_DISABLE_ASLR );
         posix_spawn( NULL, argv[0], NULL, &attr, argv, *_NSGetEnviron() );
@@ -452,20 +602,28 @@ static void preloader_exec( char **argv )
     execv( argv[0], argv );
     free( argv[0] );
 #endif
+
+#if defined(__APPLE__) && !defined(HAVE_WINE_PRELOADER)
+    /* CW HACK 22144: Create and exec a more descriptively-named link to the loader,
+     * which will show up as the icon name in the Dock.
+     */
+    replace_wineloader_path_with_link( &(argv[1]), image_path );
+#endif
+
     execv( argv[1], argv + 1 );
 }
 
 /* exec the appropriate wine loader for the specified machine */
-static NTSTATUS loader_exec( char **argv, WORD machine )
+static NTSTATUS loader_exec( char **argv, WORD machine, const char *image_path )
 {
     static char noexec[] = "WINELOADERNOEXEC=1";
 
     putenv( noexec );
 
-    if (((argv[1] = get_alternate_wineloader( machine )))) preloader_exec( argv );
+    if (((argv[1] = get_alternate_wineloader( machine )))) preloader_exec( argv, image_path );
 
     argv[1] = strdup( wineloader );
-    preloader_exec( argv );
+    preloader_exec( argv, image_path );
     return STATUS_INVALID_IMAGE_FORMAT;
 }
 
@@ -475,7 +633,7 @@ static NTSTATUS loader_exec( char **argv, WORD machine )
  *
  * argv[0] and argv[1] must be reserved for the preloader and loader respectively.
  */
-NTSTATUS exec_wineloader( char **argv, int socketfd, const struct pe_image_info *pe_info )
+NTSTATUS exec_wineloader( char **argv, int socketfd, const struct pe_image_info *pe_info, const char *image_path )
 {
     WORD machine = pe_info->machine;
     ULONGLONG res_start = pe_info->base;
@@ -494,7 +652,7 @@ NTSTATUS exec_wineloader( char **argv, int socketfd, const struct pe_image_info 
     putenv( preloader_reserve );
     putenv( socket_env );
 
-    return loader_exec( argv, machine );
+    return loader_exec( argv, machine, image_path );
 }
 
 
@@ -1006,6 +1164,80 @@ static NTSTATUS unwind_builtin_dll( void *args )
 #endif /* SO_DLLS_SUPPORTED */
 
 
+/* CW HACK 22434 */
+#if defined(__APPLE__) && defined(__x86_64__)
+#include <sys/utsname.h>
+static pthread_once_t non_native_init_once = PTHREAD_ONCE_INIT;
+static void *non_native_support_lib;
+void *libd3dshared_load_addr = NULL, *libd3dshared_code_end = NULL;
+static void (*register_non_native_code_region)( void*, void* );
+static bool (*supports_non_native_code_regions)(void);
+
+/* Non-native code region support requires Sonoma or later, don't bother loading on earlier OSes */
+static BOOL sonoma_or_later(void)
+{
+    int result;
+    struct utsname name;
+    unsigned major, minor;
+
+    result = (uname( &name ) == 0 &&
+              sscanf( name.release, "%u.%u", &major, &minor ) == 2 &&
+              major >= 23 /* macOS 14 Sonoma */);
+
+    return (result == 1) ? TRUE : FALSE;
+}
+
+static void init_non_native_support(void)
+{
+    char *libd3dshared_path = getenv( "CX_APPLEGPTK_LIBD3DSHARED_PATH" );
+
+    register_non_native_code_region = NULL;
+    supports_non_native_code_regions = NULL;
+
+    if (!libd3dshared_path || !sonoma_or_later())
+        return;
+
+    non_native_support_lib = dlopen( libd3dshared_path, RTLD_LOCAL );
+    if (non_native_support_lib)
+    {
+        Dl_info dli;
+
+        register_non_native_code_region = dlsym( non_native_support_lib, "register_non_native_code_region" );
+        supports_non_native_code_regions = dlsym( non_native_support_lib, "supports_non_native_code_regions" );
+
+        if (dladdr( supports_non_native_code_regions, &dli ))
+        {
+            unsigned long code_size;
+
+            libd3dshared_load_addr = dli.dli_fbase;
+            getsegmentdata(dli.dli_fbase, "__TEXT", &code_size);
+            libd3dshared_code_end = (char *)libd3dshared_load_addr + code_size;
+        }
+
+        TRACE( "Loaded libd3dshared.dylib, does%s support non-native code regions\n",
+                supports_non_native_code_regions ? (supports_non_native_code_regions() ? "" : " not") : " not" );
+    }
+    else
+        TRACE( "Loading libd3dshared.dylib failed: %s\n", dlerror() );
+}
+
+static NTSTATUS pe_module_loaded( void *args )
+{
+    struct pe_module_loaded_params *params = args;
+
+    pthread_once( &non_native_init_once, &init_non_native_support );
+    if ((supports_non_native_code_regions && supports_non_native_code_regions()))
+    {
+        TRACE( "Marking non_native_code_region: %p-%p\n", params->start, params->end );
+        register_non_native_code_region( params->start, params->end );
+    }
+    return STATUS_SUCCESS;
+}
+#elif defined(__x86_64__)
+static NTSTATUS pe_module_loaded( void *args ) { return STATUS_NOT_IMPLEMENTED; }
+#endif
+
+
 static const unixlib_entry_t unix_call_funcs[] =
 {
     load_so_dll,
@@ -1016,13 +1248,34 @@ static const unixlib_entry_t unix_call_funcs[] =
     unixcall_wine_server_handle_to_fd,
     unixcall_wine_spawnvp,
     system_time_precise,
+#if defined(__x86_64__)
+    pe_module_loaded,
+#endif
 };
+
+
+BOOL simulate_writecopy;  /* CW Hack 22996 */
+
+static void hacks_init(void)
+{
+    const char *env_str;
+
+    env_str = getenv("WINE_SIMULATE_WRITECOPY");
+    if (env_str) simulate_writecopy = atoi(env_str);
+    else simulate_writecopy = main_argc > 1 && (
+           strstr(main_argv[1], "UplayWebCore.exe")
+        || strstr(main_argv[1], "Battle.net.exe") /* CW HACK 23072 */
+        );
+}
 
 
 #ifdef _WIN64
 
 static NTSTATUS wow64_load_so_dll( void *args ) { return STATUS_INVALID_IMAGE_FORMAT; }
 static NTSTATUS wow64_unwind_builtin_dll( void *args ) { return STATUS_UNSUCCESSFUL; }
+#if defined(__x86_64__)
+static NTSTATUS wow64_pe_module_loaded( void *args ) { return STATUS_NOT_IMPLEMENTED; }
+#endif
 
 const unixlib_entry_t unix_call_wow64_funcs[] =
 {
@@ -1034,6 +1287,9 @@ const unixlib_entry_t unix_call_wow64_funcs[] =
     wow64_wine_server_handle_to_fd,
     wow64_wine_spawnvp,
     system_time_precise,
+#if defined(__x86_64__)
+    wow64_pe_module_loaded,
+#endif
 };
 
 #endif  /* _WIN64 */
@@ -1849,6 +2105,48 @@ static ULONG_PTR get_image_address(void)
     return 0;
 }
 
+#if defined(__APPLE__) && defined(__x86_64__)
+static __thread struct tm localtime_tls;
+struct tm *my_localtime(const time_t *timep)
+{
+    return localtime_r(timep, &localtime_tls);
+}
+
+static void hook(void *to_hook, const void *replace)
+{
+    size_t offset;
+
+    struct hooked_function
+    {
+        char jmp[8];
+        const void *dst;
+    } *hooked_function = to_hook;
+    ULONG_PTR intval = (UINT_PTR)to_hook;
+
+    intval -= (intval % 4096);
+    mprotect((void *)intval, 0x2000, PROT_EXEC | PROT_READ | PROT_WRITE);
+
+    /* The offset is from the end of the jmp instruction (6 bytes) to the start of the destination. */
+    offset = offsetof(struct hooked_function, dst) - offsetof(struct hooked_function, jmp) - 0x6;
+
+    /* jmp *(rip + offset) */
+    hooked_function->jmp[0] = 0xff;
+    hooked_function->jmp[1] = 0x25;
+    hooked_function->jmp[2] = offset;
+    hooked_function->jmp[3] = 0x00;
+    hooked_function->jmp[4] = 0x00;
+    hooked_function->jmp[5] = 0x00;
+    /* Filler */
+    hooked_function->jmp[6] = 0xcc;
+    hooked_function->jmp[7] = 0xcc;
+    /* Dest address absolute */
+    hooked_function->dst = replace;
+
+    //size = sizeof(*hooked_function);
+    //NtProtectVirtualMemory(proc, (void **)hooked_function, &size, old_protect, &old_protect);
+}
+#endif
+
 /***********************************************************************
  *           start_main_thread
  */
@@ -1858,6 +2156,7 @@ static void start_main_thread(void)
 
     dbg_init();
     startup_info_size = server_init_process();
+    hacks_init();
     msync_init();
     virtual_map_user_shared_data();
     init_cpu_info();
@@ -1870,6 +2169,13 @@ static void start_main_thread(void)
     load_ntdll();
     load_wow64_ntdll( main_image_info.Machine );
     load_apiset_dll();
+
+#if defined(__APPLE__) && defined(__x86_64__)
+    /* This is necessary because we poke PEB into pthread TLS at offset 0x60. It is normally in use by
+     * localtime(), which is called a lot by system libraries. Make localtime() go away. */
+    hook(localtime, my_localtime);
+#endif
+
     server_init_process_done();
 }
 
@@ -2034,7 +2340,7 @@ static void reexec_loader( int argc, char *argv[], char *extra_arg )
     /* default to 32-bit loader to support 32-bit prefixes */
     if (machine == IMAGE_FILE_MACHINE_AMD64) machine = IMAGE_FILE_MACHINE_I386;
 
-    loader_exec( new_argv, machine );
+    loader_exec( new_argv, machine, argv[0] );
     fatal_error( "could not exec the wine loader\n" );
 }
 

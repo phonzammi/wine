@@ -186,9 +186,31 @@ static HRESULT DirectSoundDevice_Create(DirectSoundDevice ** ppDevice)
     return DS_OK;
 }
 
+/* CX HACK 21897 */
+static int is_fallout_4(void)
+{
+    static int status = -1;
+    if (status == -1)
+    {
+        WCHAR name[MAX_PATH], *module_exe;
+        if (GetModuleFileNameW(NULL, name, ARRAYSIZE(name)))
+        {
+            module_exe = wcsrchr(name, '\\');
+            module_exe = module_exe ? module_exe + 1 : name;
+            status = !wcsicmp(module_exe, L"Fallout4.exe");
+        }
+    }
+
+    return status;
+}
+
 static void DirectSoundDevice_destroy(DirectSoundDevice *device)
 {
     HRESULT hr;
+
+    /* CX HACK 21897: Crappy workaround for a race condition. */
+    if (is_fallout_4()) Sleep(100);
+
         int i;
 
         TRACE("(%p)\n", device);

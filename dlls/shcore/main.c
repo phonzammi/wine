@@ -21,6 +21,7 @@
 
 #define COBJMACROS
 
+#include "ntstatus.h"
 #include "windef.h"
 #include "winbase.h"
 #include "wingdi.h"
@@ -41,6 +42,10 @@ WINE_DEFAULT_DEBUG_CHANNEL(shcore);
 
 static DWORD shcore_tls;
 static IUnknown *process_ref;
+
+/* CW Hack 22310 */
+extern NTSTATUS WINAPI __wine_get_current_process_explicit_app_user_model_id( WCHAR *buffer, INT size );
+extern NTSTATUS WINAPI __wine_set_current_process_explicit_app_user_model_id( const WCHAR *aumid );
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
 {
@@ -272,6 +277,7 @@ HRESULT WINAPI SetCurrentProcessExplicitAppUserModelID(const WCHAR *appid)
         params->dwFlags |= STARTF_TITLEISAPPID;
         params->dwFlags |= 0x4000; /* needs free (?) */
         params->dwFlags &= ~STARTF_TITLEISLINKNAME; /* mutually exclusive */
+        __wine_set_current_process_explicit_app_user_model_id(appid);
     }
     else ret = E_OUTOFMEMORY;
     RtlReleasePebLock();
@@ -294,7 +300,11 @@ HRESULT WINAPI GetCurrentProcessExplicitAppUserModelID(WCHAR **appid)
     if (params->dwFlags & STARTF_TITLEISAPPID)
     {
         *appid = CoTaskMemAlloc( params->WindowTitle.MaximumLength );
-        if (*appid) wcscpy( *appid, params->WindowTitle.Buffer );
+        if (*appid)
+        {
+            wcscpy( *appid, params->WindowTitle.Buffer );
+            __wine_get_current_process_explicit_app_user_model_id(*appid, APPLICATION_USER_MODEL_ID_MAX_LENGTH);
+        }
         else ret = E_OUTOFMEMORY;
     }
     else ret = E_FAIL;
