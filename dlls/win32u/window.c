@@ -489,6 +489,8 @@ SIZE get_client_swapchain_size( HWND toplevel, HWND hwnd )
 
 void use_window_client_surface( struct client_surface *surface, BOOL use )
 {
+    if (surface->offscreen) return;
+
     TRACE( "surface %s, use %u\n", debugstr_client_surface( surface ), use );
 
     pthread_mutex_lock( &surfaces_lock );
