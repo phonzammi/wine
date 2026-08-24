@@ -439,6 +439,8 @@ void client_surface_update( struct client_surface *surface )
 
 void add_window_client_surface( HWND hwnd, struct client_surface *surface )
 {
+    if (surface->offscreen) return;
+
     pthread_mutex_lock( &surfaces_lock );
 
     surface->hwnd = hwnd;
