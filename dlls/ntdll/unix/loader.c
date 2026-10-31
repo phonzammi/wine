@@ -1280,6 +1280,36 @@ static void set_vulkan_driver(void)
     free( drirc_dir );
 }
 
+static void set_active_gfx_backend(void)
+{
+    const char *backend = NULL;
+
+    if (!dll_paths) return;
+
+    for (int i = 0; dll_paths[i]; i++)
+    {
+        const char *p = strrchr(dll_paths[i], '/');
+        if (!p) continue;
+
+        while (p > dll_paths[i] && *--p != '/')
+            ;
+
+        if (strcasestr(p, "/d3dmetal"))
+            backend = "d3dmetal";
+        else if (strcasestr(p, "/dxmt"))
+            backend = "dxmt";
+        else if (strcasestr(p, "/d9vk") ||
+                 strcasestr(p, "/dxvk") ||
+                 strcasestr(p, "/dxvk3"))
+            backend = "dxvk";
+
+        if (backend) break;
+    }
+    if (!backend) backend = "wined3d";
+
+    setenv("CX_ACTIVE_GRAPHICS_BACKEND", backend, 1);
+}
+
 BOOL simulate_writecopy;  /* CW Hack 22996 */
 
 static void hacks_init(void)
@@ -1294,6 +1324,8 @@ static void hacks_init(void)
            strstr(main_argv[1], "UplayWebCore.exe")
         || strstr(main_argv[1], "Battle.net.exe") /* CW HACK 23072 */
         );
+
+    set_active_gfx_backend();
 }
 
 
