@@ -1259,12 +1259,25 @@ static const unixlib_entry_t unix_call_funcs[] =
 #endif
 };
 
+static void set_vulkan_driver(void)
+{
+    char *vulkan_icd_dir = build_relative_path( dll_dir, LIBDIR "/wine", DATADIR "/vulkan/icd.d" );
+    char *drirc_dir = build_relative_path( dll_dir, LIBDIR "/wine", DATADIR "/vulkan/drirc.d" );
+
+    if (vulkan_icd_dir) setenv( "VK_DRIVER_FILES", vulkan_icd_dir, 0 );
+    if (drirc_dir) setenv( "DRIRC_CONFIGDIR", drirc_dir, 0 );
+
+    free( vulkan_icd_dir );
+    free( drirc_dir );
+}
 
 BOOL simulate_writecopy;  /* CW Hack 22996 */
 
 static void hacks_init(void)
 {
     const char *env_str;
+
+    set_vulkan_driver();
 
     env_str = getenv("WINE_SIMULATE_WRITECOPY");
     if (env_str) simulate_writecopy = atoi(env_str);
