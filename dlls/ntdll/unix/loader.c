@@ -292,10 +292,21 @@ static WORD get_alt_machine( WORD machine )
     }
 }
 
+/* CW HACK 23348: The Rockstar Launcher uses Direct2D, but our D2D implementation
+ * needs D3D APIs that D3DMetal/DXMT/DXVK doesn't implement.
+ *
+ * Let the Launcher.exe use wined3d by disabling WINEDLLPATH_PREPEND.
+ */
+
+static inline BOOL is_rgl_launcher(void)
+{
+    return main_argc > 1 && strstr(main_argv[1], "Rockstar Games\\Launcher\\Launcher.exe");
+}
+
 static void set_dll_path(void)
 {
     char *p, *path = getenv( "WINEDLLPATH" );
-    char *path_prepend = getenv( "WINEDLLPATH_PREPEND" );
+    char *path_prepend = is_rgl_launcher() ? NULL : getenv( "WINEDLLPATH_PREPEND" );
     int i, count = 0;
 
     if (path) for (p = path, count++; *p; p++) if (*p == ':') count++;
