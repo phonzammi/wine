@@ -561,6 +561,7 @@ static const WCHAR *hack_append_command_line( const WCHAR *cmd, const WCHAR *cmd
     {
         {L"steamwebhelper.exe", L" --in-process-gpu --disable-gpu", NULL, L"--type=crashpad-handler"},
         {L"SocialClubHelper.exe", L" --in-process-gpu", NULL, NULL},
+        {L"upc.exe", NULL, NULL, NULL},
         {L"UplayWebCore.exe", L" --use-angle=vulkan", NULL, NULL},
         {L"Battle.net.exe", L" --in-process-gpu", NULL, NULL},
         {L"REDprelauncher.exe", L" --launcher-skip", NULL, NULL},
@@ -569,16 +570,39 @@ static const WCHAR *hack_append_command_line( const WCHAR *cmd, const WCHAR *cmd
         {L"RSI Launcher.exe", L" --no-deprecation --in-process-gpu --log-level=3 ", NULL, NULL},
         {L"EADesktop.exe", L" --in-process-gpu", NULL, L"--type=crashpad-handler"},
         {L"Link2EA.exe", L" --in-process-gpu", NULL, L"--type=crashpad-handler"},
+        {L"EpicGamesLauncher.exe", NULL, NULL, NULL},
+        {L"EpicWebHelper.exe", NULL, NULL, NULL},
+        {L"EOSOverlayRenderer", NULL, NULL, NULL},
     };
     unsigned int i;
+    char env_str[2];
+    WCHAR custom_launchers[256], *p, *ctx;
+    DWORD len;
 
     if (!cmd) return NULL;
 
+    len = GetEnvironmentVariableW( L"CUSTOM_LAUNCHERS", custom_launchers, ARRAY_SIZE(custom_launchers) );
+
+    if (len && len < ARRAY_SIZE(custom_launchers))
+    {
+        for (p = wcstok_s( custom_launchers, L";", &ctx ); p; p = wcstok_s( NULL, L";", &ctx ))
+        {
+            if (!wcsstr( cmd, p )) continue;
+            SetEnvironmentVariableW( L"DXVK_HUD", L"0" );
+            return NULL;
+        }
+    }
+
+    len = GetEnvironmentVariableA( "USE_DXVK_FOR_LAUNCHER", env_str, sizeof(env_str) );
+
     for (i = 0; i < ARRAY_SIZE(options); ++i)
     {
-        if (wcsstr( cmd, options[i].exe_name )
-            && (!options[i].required_args || wcsstr(cmd_line, options[i].required_args))
-            && (!options[i].forbidden_args || !wcsstr(cmd_line, options[i].forbidden_args)))
+        if (!wcsstr( cmd, options[i].exe_name )) continue;
+        SetEnvironmentVariableW( L"DXVK_HUD", L"0" );
+
+        if (!len || strcmp( env_str, "0" ) != 0) return NULL;
+        if ((!options[i].required_args || wcsstr(cmd_line, options[i].required_args)) && 
+            (!options[i].forbidden_args || !wcsstr(cmd_line, options[i].forbidden_args)))
         {
             FIXME( "HACK: appending %s to command line.\n", debugstr_w(options[i].append) );
             return options[i].append;
