@@ -304,11 +304,69 @@ static inline BOOL is_rgl_launcher(void)
     return main_argc > 1 && strstr(main_argv[1], "Rockstar Games\\Launcher\\Launcher.exe");
 }
 
+static BOOL is_game_launcher(void)
+{
+    static const char *launcher_processes[] = {
+        "steamwebhelper.exe",
+        "SocialClubHelper.exe",
+        "upc.exe",
+        "UplayWebCore.exe",
+        "GalaxyClient",
+        "Battle.net.exe",
+        "EADesktop.exe",
+        "EACefSubProcess.exe",
+        "EpicGamesLauncher.exe",
+        "EpicWebHelper.exe",
+        "EOSOverlayRenderer",
+    };
+    char *p, *custom_launchers = NULL;
+
+    if (main_argc <= 1) return FALSE;
+
+    /* Check known launchers */
+    for (int i = 0; i < ARRAY_SIZE(launcher_processes); i++)
+    {
+        if (strcasestr( main_argv[1], launcher_processes[i] ))
+            goto done;
+    }
+
+    /* Check custom launchers */
+    if (!(custom_launchers = getenv( "CUSTOM_LAUNCHERS" )) || 
+        !(custom_launchers = strdup( custom_launchers )))
+        return FALSE;
+
+    for (p = strtok( custom_launchers, ";" ); p; p = strtok( NULL, ";" ))
+    {
+        if (strcasestr( main_argv[1], p )) 
+            goto done;
+    }
+
+    free( custom_launchers );
+    return FALSE;
+
+done:
+    free( custom_launchers );
+    unsetenv( "MTL_HUD_ENABLED" );
+    return TRUE;
+}
+
+BOOL use_dxvk;
+
+static BOOL use_dxvk_for_launcher(void)
+{
+    const char *env_str = getenv( "USE_DXVK_FOR_LAUNCHER" );
+
+    return is_game_launcher() && (!env_str || strcmp( env_str, "0" ) != 0);
+}
+
 static void set_dll_path(void)
 {
     char *p, *path = getenv( "WINEDLLPATH" );
     char *path_prepend = is_rgl_launcher() ? NULL : getenv( "WINEDLLPATH_PREPEND" );
     int i, count = 0;
+
+    use_dxvk = use_dxvk_for_launcher();
+    if (use_dxvk) path_prepend = build_relative_path( dll_dir, LIBDIR "/wine", LIBDIR "/dxvk/wine" );
 
     if (path) for (p = path, count++; *p; p++) if (*p == ':') count++;
     if (path_prepend) for (p = path_prepend, count++; *p; p++) if (*p == ':') count++;
